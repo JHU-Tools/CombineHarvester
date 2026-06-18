@@ -13,6 +13,7 @@
 #include "boost/range/algorithm_ext/erase.hpp"
 #include "TFile.h"
 #include "TH1.h"
+#include "TH3F.h"
 #include "RooWorkspace.h"
 #include "CombineHarvester/CombineTools/interface/Process.h"
 #include "CombineHarvester/CombineTools/interface/Systematic.h"
@@ -357,6 +358,13 @@ class CombineHarvester {
 
   TH2F Get2DShape();
   TH2F Get2DShapeWithUncertainty();
+
+  TH3F Get3DShape();
+  TH3F Get3DShapeWithUncertainty();
+  TH3F Get3DShapeWithUncertainty(RooFitResult const* fit, unsigned n_samples);
+  TH3F Get3DShapeWithUncertainty(RooFitResult const& fit, unsigned n_samples);
+  TH3F GetObserved3DShape();
+
   /**
    * Sum all Process shapes and evaluate bin-wise uncertainty by sampling from
    * the fit convariance matrix
@@ -583,6 +591,9 @@ void FillHistMappings(std::vector<HistMapping> & mappings);
   TH2F Get2DShapeInternal(ProcSystMap const& lookup,
     std::string const& single_sys = "");
 
+  TH3F Get3DShapeInternal(ProcSystMap const& lookup, 
+    std::string const& single_sys = "");
+
   inline double smoothStepFunc(double x) const {
     if (std::fabs(x) >= 1.0/*_smoothRegion*/) return x > 0 ? +1 : -1;
     double xnorm = x/1.0;/*_smoothRegion*/
@@ -603,7 +614,13 @@ void FillHistMappings(std::vector<HistMapping> & mappings);
                  TH1 const* high, bool linear);
   void ShapeDiff2D(double x, TH2F* target, RooDataHist const* nom,
                  RooDataHist const* low, RooDataHist const* high);
-};
+
+  void ShapeDiff3D(double x, TH3F* target, TH1 const* nom, TH1 const* low,
+                  TH1 const* high, bool linear = true);
+  void ShapeDiff3D(double x, TH3F* target, RooDataHist const* nom,
+                  RooDataHist const* low, RooDataHist const* high);
+
+}; 
 
 
 // ---------------------------------------------------------------

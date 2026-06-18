@@ -4,6 +4,7 @@
 #include <string>
 #include "TH1.h"
 #include "TH2F.h"
+#include "TH3F.h"
 #include "RooAbsPdf.h"
 #include "RooAbsReal.h"
 #include "RooAbsData.h"
@@ -57,6 +58,7 @@ class Process : public Object {
 
   TH1F ShapeAsTH1F() const;
   TH2F ShapeAsTH2F() const;
+  TH3F ShapeAsTH3F() const;
 
   void set_pdf(RooAbsReal* pdf) { pdf_ = pdf; }
   RooAbsReal const* pdf() const { return pdf_; }
@@ -73,6 +75,9 @@ class Process : public Object {
   void set_observable_y(RooRealVar* obs) { cached_obsy_ = obs; }
   RooRealVar * observable_y() const { return cached_obsy_; }
 
+  void set_observable_z(RooRealVar* obs) { cached_obsz_ = obs; }
+  RooRealVar* observable_z() const { return cached_obsz_; }
+
   std::string to_string() const;
   friend std::ostream& operator<< (std::ostream &out, Process const& val);
   static std::ostream& PrintHeader(std::ostream &out);
@@ -85,6 +90,7 @@ class Process : public Object {
   RooAbsReal* norm_;
   RooRealVar* cached_obs_;
   RooRealVar* cached_obsy_;
+  RooRealVar* cached_obsz_ = nullptr; 
   mutable RooAbsReal* cached_int_;
 
   friend void swap(Process& first, Process& second);

@@ -109,7 +109,7 @@ TH1F RebinHist(TH1F const& hist);
 
 TH1F RestoreBinning(TH1F const& src, TH1F const& ref);
 TH2F RestoreBinning2D(TH2F const& src, TH2F const& ref);
-
+TH3F RestoreBinning3D(TH3F const& src, TH3F const& ref);
 
 std::vector<std::vector<unsigned>> GenerateCombinations(
     std::vector<unsigned> vec);

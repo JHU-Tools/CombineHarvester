@@ -15,6 +15,18 @@
 
 namespace ch {
 
+TH3F RestoreBinning3D(TH3F const& src, TH3F const& ref) {
+  TH3F res = ref;
+  res.Reset();
+  for (int z = 1; z <= res.GetNbinsZ(); ++z)
+    for (int y = 1; y <= res.GetNbinsY(); ++y)
+      for (int x = 1; x <= res.GetNbinsX(); ++x) {
+        res.SetBinContent(x, y, z, src.GetBinContent(x, y, z));
+        res.SetBinError(x, y, z, src.GetBinError(x, y, z));
+      }
+  return res;
+}
+
 RooArgSet ParametersByName(RooAbsReal const* pdf, RooArgSet const* dat_vars) {
   // Get all pdf parameters first
   // We are expected to manage the memory of the RooArgSet pointer we're given,
@@ -365,4 +377,5 @@ void ZeroNegativeBins(TH1 *h) {
     }
   }
 }
+
 }

@@ -14,6 +14,7 @@
 #include "TDirectory.h"
 #include "TH1.h"
 #include "TH2.h"
+#include "TH3F.h"
 #include "CombineHarvester/CombineTools/interface/Observation.h"
 #include "CombineHarvester/CombineTools/interface/Process.h"
 #include "CombineHarvester/CombineTools/interface/Systematic.h"
@@ -843,6 +844,62 @@ void CombineHarvester::ShapeDiff2D(double x,
   }
 }
 
+void CombineHarvester::ShapeDiff3D(double x,
+    TH3F * target,
+    TH1 const* nom,
+    TH1 const* low,
+    TH1 const* high,
+    bool linear) {
+  double fx = smoothStepFunc(x);
+  for (int i = 1; i <= target->GetNbinsX(); ++i) {
+    for (int j = 1; j <= target->GetNbinsY(); ++j) {
+      for (int k = 1; k <= target->GetNbinsZ(); ++k) {
+        float h = high->GetBinContent(i,j,k);
+        float l = low->GetBinContent(i,j,k);
+        float n = nom->GetBinContent(i,j,k);
+        if (!linear) {
+          float t = target->GetBinContent(i,j,k);
+          target->SetBinContent(i,j,k, t > 0. ? std::log(t) : -999.);
+          h = (h > 0. && n > 0.) ? std::log(h/n) : 0.;
+          l = (l > 0. && n > 0.) ? std::log(l/n) : 0.;
+          target->SetBinContent(i,j,k, target->GetBinContent(i,j,k) +
+                                      0.5 * x * ((h - l) + (h + l) * fx));
+          target->SetBinContent(i,j,k, std::exp(target->GetBinContent(i,j,k)));
+        } else {
+          target->SetBinContent(i,j,k, target->GetBinContent(i,j,k) +
+                                      0.5 * x * ((h - l) + (h + l - 2. * n) * fx));
+        }
+      }
+    }
+  }
+}
+
+void CombineHarvester::ShapeDiff3D(double x,
+    TH3F * target,
+    RooDataHist const* nom,
+    RooDataHist const* low,
+    RooDataHist const* high) {
+  double fx = smoothStepFunc(x);
+  int foo = 0;
+  for (int i = 1; i <= target->GetNbinsX(); ++i) {
+    for (int j = 1; j <= target->GetNbinsY(); ++j) {
+      for (int k = 1; k <= target->GetNbinsZ(); ++k) {
+        high->get(foo);
+        low->get(foo);
+        nom->get(foo);
+        // The RooDataHists are not scaled to unity (unlike in the TH1 case above)
+        // so we have to normalise the bin contents on the fly
+        float h = high->weight() / high->sumEntries();
+        float l = low->weight() / low->sumEntries();
+        float n = nom->weight() / nom->sumEntries();
+        target->SetBinContent(i,j,k, target->GetBinContent(i,j,k) +
+                                    0.5 * x * ((h - l) + (h + l - 2. * n) * fx));
+        ++foo;
+      }
+    }
+  }
+}
+
 
 void CombineHarvester::RenameParameter(std::string const& oldname,
                                        std::string const& newname) {
@@ -1189,4 +1246,209 @@ void CombineHarvester::AddDatacardLineAtEnd(std::string const& line) {
 void CombineHarvester::ClearDatacardLinesAtEnd() {
   post_lines_.clear();
 }
+
+TH3F CombineHarvester::GetObserved3DShape() {
+  TH3F shape;
+  bool shape_init = false;
+  for (unsigned i = 0; i < obs_.size(); ++i) {
+    TH3F proc_shape;
+    double p_rate = obs_[i]->rate();
+    if (obs_[i]->shape()) {
+      proc_shape = obs_[i]->ShapeAsTH3F();
+    } else if (obs_[i]->data()) {
+      RooArgSet* vars = (RooArgSet*)obs_[i]->data()->get()->Clone();
+      RooRealVar xv = *(RooRealVar*)vars->first(); vars->remove(xv, true, true);
+      RooRealVar yv = *(RooRealVar*)vars->first(); vars->remove(yv, true, true);
+      RooRealVar zv = *(RooRealVar*)vars->first();
+      TH3F* tmp = dynamic_cast<TH3F*>(obs_[i]->data()->createHistogram(
+          "", xv, RooFit::YVar(yv), RooFit::ZVar(zv)));
+      tmp->Sumw2(false);
+      tmp->SetBinErrorOption(TH1::kPoisson);
+      proc_shape = *tmp;
+      delete tmp;
+      if (proc_shape.Integral() > 0.) proc_shape.Scale(1. / proc_shape.Integral());
+      delete vars;
+    }
+    proc_shape.Scale(p_rate);
+    if (!shape_init) { proc_shape.Copy(shape); shape.Reset(); shape_init = true; }
+    shape.Add(&proc_shape);
+  }
+  return shape;
+}
+ 
+TH3F CombineHarvester::Get3DShape() {
+  auto lookup = GenerateProcSystMap();
+  return Get3DShapeInternal(lookup);
+}
+ 
+TH3F CombineHarvester::Get3DShapeWithUncertainty() {
+  // Process-error-free central shape (errors set to zero). Mirrors the 2D version
+  // which builds the per-bin error from the input shape uncertainties; here we
+  // return the central shape and zero errors. (For full prefit errors, use the
+  // sampling overload with a RooFitResult, as the 2D tool does.)
+  auto lookup = GenerateProcSystMap();
+  TH3F shape = Get3DShapeInternal(lookup);
+  for (int i = 1; i <= shape.GetNbinsX(); ++i)
+    for (int j = 1; j <= shape.GetNbinsY(); ++j)
+      for (int k = 1; k <= shape.GetNbinsZ(); ++k)
+        shape.SetBinError(i, j, k, 0.0);
+  return shape;
+}
+ 
+TH3F CombineHarvester::Get3DShapeWithUncertainty(RooFitResult const* fit, unsigned n_samples) {
+  return Get3DShapeWithUncertainty(*fit, n_samples);
+}
+ 
+TH3F CombineHarvester::Get3DShapeWithUncertainty(RooFitResult const& fit, unsigned n_samples) {
+  auto lookup = GenerateProcSystMap();
+  TH3F shape = Get3DShapeInternal(lookup);
+  for (int i = 1; i <= shape.GetNbinsX(); ++i)
+    for (int j = 1; j <= shape.GetNbinsY(); ++j)
+      for (int k = 1; k <= shape.GetNbinsZ(); ++k)
+        shape.SetBinError(i, j, k, 0.0);
+ 
+  auto backup = GetParameters();
+  RooArgList const& rands = fit.randomizePars();
+  int n_pars = rands.getSize();
+  std::vector<RooRealVar const*> r_vec(n_pars, nullptr);
+  std::vector<ch::Parameter*> p_vec(n_pars, nullptr);
+  for (int n = 0; n < n_pars; ++n) {
+    r_vec[n] = dynamic_cast<RooRealVar const*>(rands.at(n));
+    p_vec[n] = GetParameter(r_vec[n]->GetName());
+  }
+  for (unsigned s = 0; s < n_samples; ++s) {
+    fit.randomizePars();
+    for (int n = 0; n < n_pars; ++n) if (p_vec[n]) p_vec[n]->set_val(r_vec[n]->getVal());
+    TH3F rand_shape = this->Get3DShapeInternal(lookup);
+    for (int i = 1; i <= shape.GetNbinsX(); ++i)
+      for (int j = 1; j <= shape.GetNbinsY(); ++j)
+        for (int k = 1; k <= shape.GetNbinsZ(); ++k) {
+          double d = rand_shape.GetBinContent(i, j, k) - shape.GetBinContent(i, j, k);
+          shape.SetBinError(i, j, k, d * d + shape.GetBinError(i, j, k));
+        }
+  }
+  for (int i = 1; i <= shape.GetNbinsX(); ++i)
+    for (int j = 1; j <= shape.GetNbinsY(); ++j)
+      for (int k = 1; k <= shape.GetNbinsZ(); ++k)
+        shape.SetBinError(i, j, k, std::sqrt(shape.GetBinError(i, j, k) / double(n_samples)));
+  this->UpdateParameters(backup);
+  return shape;
+}
+ 
+TH3F CombineHarvester::Get3DShapeInternal(ProcSystMap const& lookup,
+                                          std::string const& single_sys) {
+  TH3F shape;
+  bool shape_init = false;
+ 
+  for (unsigned i = 0; i < procs_.size(); ++i) {
+    if (single_sys != "" && !procs_[i]->pdf()) {
+      if (!ch::any_of(lookup[i], [&](Systematic const* sys) {
+            return sys->name() == single_sys; })) continue;
+    }
+    double p_rate = procs_[i]->rate();
+ 
+    if (procs_[i]->shape() || procs_[i]->data()) {
+      // ---- template process: TH3 nominal + per-bin morphing -----------------
+      TH3F proc_shape = procs_[i]->ShapeAsTH3F();
+      for (auto sys_it : lookup[i]) {
+        if (sys_it->type() == "rateParam") continue;
+        auto param_it = params_.find(sys_it->name());
+        if (param_it == params_.end())
+          throw std::runtime_error(FNERROR("Parameter " + sys_it->name() + " not found"));
+        double x = param_it->second->val();
+        if (sys_it->asymm()) {
+          p_rate *= logKappaForX(x * sys_it->scale(), sys_it->value_d(), sys_it->value_u());
+          if (sys_it->type() == "shape" || sys_it->type() == "shapeN2" || sys_it->type() == "shapeU") {
+            bool linear = (sys_it->type() != "shapeN2");
+            if (sys_it->shape_u() && sys_it->shape_d())
+              ShapeDiff3D(x * sys_it->scale(), &proc_shape, procs_[i]->shape(),
+                          sys_it->shape_d(), sys_it->shape_u(), linear);
+            if (sys_it->data_u() && sys_it->data_d()) {
+              RooDataHist const* nom = dynamic_cast<RooDataHist const*>(procs_[i]->data());
+              if (nom)
+                ShapeDiff3D(x * sys_it->scale(), &proc_shape, nom,
+                            sys_it->data_d(), sys_it->data_u());
+            }
+          }
+        } else {
+          p_rate *= std::pow(sys_it->value_u(), x * sys_it->scale());
+        }
+      }
+      for (int bx = 1; bx <= proc_shape.GetNbinsX(); ++bx)
+        for (int by = 1; by <= proc_shape.GetNbinsY(); ++by)
+          for (int bz = 1; bz <= proc_shape.GetNbinsZ(); ++bz)
+            if (proc_shape.GetBinContent(bx, by, bz) < 0.) proc_shape.SetBinContent(bx, by, bz, 0.);
+      proc_shape.Scale(p_rate);
+      if (!shape_init) { proc_shape.Copy(shape); shape.Reset(); shape_init = true; }
+      shape.Add(&proc_shape);
+ 
+    } else if (procs_[i]->pdf()) {
+      // ---- pdf process: evaluate over the (x,y,z) bin grid -------------------
+      if (!procs_[i]->observable()) {
+        RooAbsData const* data_obj = FindMatchingData(procs_[i].get());
+        std::string vx = "CMS_th1x", vy = "CMS_th1y", vz = "CMS_th1z";
+        if (data_obj) {
+          RooArgSet* vars = (RooArgSet*)data_obj->get()->Clone();
+          RooAbsArg* ax = data_obj->get()->first(); vx = ax->GetName();
+          vars->remove(*ax, true, true);
+          RooAbsArg* ay = vars->first(); vy = ay->GetName();
+          vars->remove(*ay, true, true);
+          RooAbsArg* az = vars->first(); if (az) vz = az->GetName();
+        }
+        const RooAbsReal* host = procs_[i]->pdf();
+        if (!host->findServer(vx.c_str())) {
+          std::cout << "ERROR - could not find procs_[i]->pdf()" << std::endl;
+          // morphing pdf: observables live on the nominal template
+          VerticalInterpPdf* vip = (VerticalInterpPdf*)procs_[i]->pdf();
+          if (vip) host = (RooAbsReal*)vip->funcList().at(0);
+        }
+        std::cout << "Setting XYZ observables" << std::endl;
+        procs_[i]->set_observable((RooRealVar*)host->findServer(vx.c_str()));
+        procs_[i]->set_observable_y((RooRealVar*)host->findServer(vy.c_str()));
+        procs_[i]->set_observable_z((RooRealVar*)host->findServer(vz.c_str()));
+      }
+ 
+      RooRealVar* ox = procs_[i]->observable();
+      RooRealVar* oy = procs_[i]->observable_y();
+      RooRealVar* oz = procs_[i]->observable_z();
+      const RooAbsBinning& bx = ox->getBinning();
+      const RooAbsBinning& by = oy->getBinning();
+      const RooAbsBinning& bz = oz->getBinning();
+      TH1::AddDirectory(false);
+      TH3F proc_shape("", "", bx.numBins(), bx.array(),
+                              by.numBins(), by.array(),
+                              bz.numBins(), bz.array());
+      for (int ix = 1; ix <= proc_shape.GetNbinsX(); ++ix) {
+        ox->setVal(proc_shape.GetXaxis()->GetBinCenter(ix));
+        double wx = proc_shape.GetXaxis()->GetBinWidth(ix);
+        for (int iy = 1; iy <= proc_shape.GetNbinsY(); ++iy) {
+          oy->setVal(proc_shape.GetYaxis()->GetBinCenter(iy));
+          double wy = proc_shape.GetYaxis()->GetBinWidth(iy);
+          for (int iz = 1; iz <= proc_shape.GetNbinsZ(); ++iz) {
+            oz->setVal(proc_shape.GetZaxis()->GetBinCenter(iz));
+            double wz = proc_shape.GetZaxis()->GetBinWidth(iz);
+            proc_shape.SetBinContent(ix, iy, iz, wx * wy * wz * procs_[i]->pdf()->getVal());
+          }
+        }
+      }
+      RooAbsPdf const* aspdf = dynamic_cast<RooAbsPdf const*>(procs_[i]->pdf());
+      if (((aspdf && !aspdf->selfNormalized()) || (!aspdf)) && proc_shape.Integral() > 0.)
+        proc_shape.Scale(1. / proc_shape.Integral());
+ 
+      for (auto sys_it : lookup[i]) {
+        if (sys_it->type() == "rateParam") continue;
+        double x = params_[sys_it->name()]->val();
+        if (sys_it->asymm())
+          p_rate *= logKappaForX(x * sys_it->scale(), sys_it->value_d(), sys_it->value_u());
+        else
+          p_rate *= std::pow(sys_it->value_u(), x * sys_it->scale());
+      }
+      proc_shape.Scale(p_rate);
+      if (!shape_init) { proc_shape.Copy(shape); shape.Reset(); shape_init = true; }
+      shape.Add(&proc_shape);
+    }
+  }
+  return shape;
+}
+
 }

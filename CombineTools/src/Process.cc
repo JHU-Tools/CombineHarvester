@@ -207,4 +207,32 @@ std::ostream& operator<< (std::ostream &out, Process const& val) {
   out << ::format_proc(val);
   return out;
 }
+
+TH3F Process::ShapeAsTH3F() const {
+  if (!shape_ && !data_) {
+    throw std::runtime_error(
+      FNERROR("Process has no shape"));
+  }
+  TH3F res;
+  if (this->shape()) {
+    TH3F const* hf = dynamic_cast<TH3F const*>(this->shape());
+    TH3D const* hd = dynamic_cast<TH3D const*>(this->shape());
+    if (hf) hf->Copy(res);
+    else if (hd) hd->Copy(res);
+    else throw std::runtime_error(FNERROR("TH3 shape is not a TH3F or TH3D"));
+  } else if (this->data()) {
+    RooArgSet* vars = (RooArgSet*)this->data()->get()->Clone();
+    RooRealVar xv = *(RooRealVar*)vars->first(); vars->remove(xv, true, true);
+    RooRealVar yv = *(RooRealVar*)vars->first(); vars->remove(yv, true, true);
+    RooRealVar zv = *(RooRealVar*)vars->first();
+    TH3F* tmp = dynamic_cast<TH3F*>(this->data()->createHistogram(
+        "", xv, RooFit::YVar(yv), RooFit::ZVar(zv)));
+    res = *tmp; delete tmp;
+    if (res.Integral() > 0.) res.Scale(1. / res.Integral());
+    delete vars;
+  }
+  return res;
+}
+
+
 }

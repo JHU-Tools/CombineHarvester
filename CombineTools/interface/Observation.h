@@ -4,7 +4,11 @@
 #include <string>
 #include "TH1.h"
 #include "TH2F.h"
+#include "TH3F.h"
 #include "RooAbsData.h"
+#include "RooAbsPdf.h"
+#include "RooAbsReal.h"
+#include "RooRealVar.h"
 #include "CombineHarvester/CombineTools/interface/MakeUnique.h"
 #include "CombineHarvester/CombineTools/interface/Object.h"
 
@@ -32,6 +36,7 @@ class Observation : public Object {
 
   TH1F ShapeAsTH1F() const;
   TH2F ShapeAsTH2F() const;
+  TH3F ShapeAsTH3F() const;
 
   void set_data(RooAbsData* data) { data_ = data; }
   RooAbsData const* data() const { return data_; }
