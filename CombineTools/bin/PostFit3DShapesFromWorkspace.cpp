@@ -1,21 +1,3 @@
-// PostFit3DShapesFromWorkspace.cpp
-//
-// 3D analogue of CombineHarvester's PostFit2DShapesFromWorkspace.cpp.
-// Saves pre-/post-fit shapes for every channel/process as TH3F, organized as
-//   <bin>_prefit/<process>      <bin>_postfit/<process>
-//   prefit/<process>            postfit/<process>        (with --total-shapes)
-// plus TotalBkg / TotalSig / TotalProcs / data_obs, exactly like the 2D tool.
-//
-// REVIEWED DRAFT: depends on the 3D CombineHarvester library methods in
-// CombineHarvester_3D_methods.cc (Get3DShape*, GetObserved3DShape,
-// RestoreBinning3D, Process::ShapeAsTH3F, observable_z). Compile after merging
-// those and adding this file to CombineTools/BuildFile.xml.
-//
-// Differences vs the 2D tool: TH2F->TH3F, Get2D*->Get3D*, RestoreBinning2D->
-// RestoreBinning3D. The yield covariance/correlation matrices remain TH2F
-// (they are bin-index x bin-index, independent of observable dimensionality).
-// --reverse-bins is dropped (ambiguous in 3D); unroll at plot time instead.
-
 #include <map>
 #include "boost/program_options.hpp"
 #include "boost/format.hpp"

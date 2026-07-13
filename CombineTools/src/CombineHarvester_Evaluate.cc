@@ -1346,6 +1346,13 @@ TH3F CombineHarvester::Get3DShapeInternal(ProcSystMap const& lookup,
             return sys->name() == single_sys; })) continue;
     }
     double p_rate = procs_[i]->rate();
+    /* ------ DEBUG, uncomment this only to check the internal workings, but otherwise it just spams stdout ---------*/
+    // std::cout << "[3D] " << procs_[i]->bin() << "," << procs_[i]->process()
+    //           << "  shape=" << (bool)procs_[i]->shape()
+    //           << " data="  << (bool)procs_[i]->data()
+    //           << " pdf="   << (bool)procs_[i]->pdf()
+    //           << (procs_[i]->pdf() ? std::string(" class=") + procs_[i]->pdf()->ClassName() : "")
+    //           << std::endl;
  
     if (procs_[i]->shape() || procs_[i]->data()) {
       // ---- template process: TH3 nominal + per-bin morphing -----------------
@@ -1382,73 +1389,62 @@ TH3F CombineHarvester::Get3DShapeInternal(ProcSystMap const& lookup,
       if (!shape_init) { proc_shape.Copy(shape); shape.Reset(); shape_init = true; }
       shape.Add(&proc_shape);
  
-    } else if (procs_[i]->pdf()) {
-      // ---- pdf process: evaluate over the (x,y,z) bin grid -------------------
-      if (!procs_[i]->observable()) {
-        RooAbsData const* data_obj = FindMatchingData(procs_[i].get());
-        std::string vx = "CMS_th1x", vy = "CMS_th1y", vz = "CMS_th1z";
-        if (data_obj) {
-          RooArgSet* vars = (RooArgSet*)data_obj->get()->Clone();
-          RooAbsArg* ax = data_obj->get()->first(); vx = ax->GetName();
-          vars->remove(*ax, true, true);
-          RooAbsArg* ay = vars->first(); vy = ay->GetName();
-          vars->remove(*ay, true, true);
-          RooAbsArg* az = vars->first(); if (az) vz = az->GetName();
+      } else if (procs_[i]->pdf()) {
+        if (!procs_[i]->observable() || !procs_[i]->observable_y() || !procs_[i]->observable_z()) {
+          RooAbsData const* data_obj = FindMatchingData(procs_[i].get());
+          if (!data_obj) throw std::runtime_error(FNERROR("no data"));
+          RooArgList dvars(*data_obj->get());
+          if (dvars.getSize() < 3) throw std::runtime_error(FNERROR("<3 obs"));
+          std::string vx = dvars.at(0)->GetName(), vy = dvars.at(1)->GetName(), vz = dvars.at(2)->GetName();
+          std::unique_ptr<RooArgSet> pobs(procs_[i]->pdf()->getObservables(*data_obj->get()));
+          RooRealVar* rx = pobs ? dynamic_cast<RooRealVar*>(pobs->find(vx.c_str())) : nullptr;
+          RooRealVar* ry = pobs ? dynamic_cast<RooRealVar*>(pobs->find(vy.c_str())) : nullptr;
+          RooRealVar* rz = pobs ? dynamic_cast<RooRealVar*>(pobs->find(vz.c_str())) : nullptr;
+          if (!rx || !ry || !rz) throw std::runtime_error(FNERROR("unresolved obs"));
+          procs_[i]->set_observable(rx); procs_[i]->set_observable_y(ry); procs_[i]->set_observable_z(rz);
         }
-        const RooAbsReal* host = procs_[i]->pdf();
-        if (!host->findServer(vx.c_str())) {
-          std::cout << "ERROR - could not find procs_[i]->pdf()" << std::endl;
-          // morphing pdf: observables live on the nominal template
-          VerticalInterpPdf* vip = (VerticalInterpPdf*)procs_[i]->pdf();
-          if (vip) host = (RooAbsReal*)vip->funcList().at(0);
-        }
-        std::cout << "Setting XYZ observables" << std::endl;
-        procs_[i]->set_observable((RooRealVar*)host->findServer(vx.c_str()));
-        procs_[i]->set_observable_y((RooRealVar*)host->findServer(vy.c_str()));
-        procs_[i]->set_observable_z((RooRealVar*)host->findServer(vz.c_str()));
-      }
- 
-      RooRealVar* ox = procs_[i]->observable();
-      RooRealVar* oy = procs_[i]->observable_y();
-      RooRealVar* oz = procs_[i]->observable_z();
-      const RooAbsBinning& bx = ox->getBinning();
-      const RooAbsBinning& by = oy->getBinning();
-      const RooAbsBinning& bz = oz->getBinning();
-      TH1::AddDirectory(false);
-      TH3F proc_shape("", "", bx.numBins(), bx.array(),
-                              by.numBins(), by.array(),
-                              bz.numBins(), bz.array());
-      for (int ix = 1; ix <= proc_shape.GetNbinsX(); ++ix) {
-        ox->setVal(proc_shape.GetXaxis()->GetBinCenter(ix));
-        double wx = proc_shape.GetXaxis()->GetBinWidth(ix);
-        for (int iy = 1; iy <= proc_shape.GetNbinsY(); ++iy) {
-          oy->setVal(proc_shape.GetYaxis()->GetBinCenter(iy));
-          double wy = proc_shape.GetYaxis()->GetBinWidth(iy);
-          for (int iz = 1; iz <= proc_shape.GetNbinsZ(); ++iz) {
-            oz->setVal(proc_shape.GetZaxis()->GetBinCenter(iz));
-            double wz = proc_shape.GetZaxis()->GetBinWidth(iz);
-            proc_shape.SetBinContent(ix, iy, iz, wx * wy * wz * procs_[i]->pdf()->getVal());
+        RooRealVar* ox = procs_[i]->observable();
+        RooRealVar* oy = procs_[i]->observable_y();
+        RooRealVar* oz = procs_[i]->observable_z();
+        const RooAbsBinning& abx = ox->getBinning();
+        const RooAbsBinning& aby = oy->getBinning();
+        const RooAbsBinning& abz = oz->getBinning();
+        TH1::AddDirectory(false);
+        TH3F proc_shape("", "", abx.numBins(), abx.array(), aby.numBins(), aby.array(), abz.numBins(), abz.array());
+        for (int ix = 1; ix <= proc_shape.GetNbinsX(); ++ix) {
+          ox->setVal(proc_shape.GetXaxis()->GetBinCenter(ix));
+          double wx = proc_shape.GetXaxis()->GetBinWidth(ix);
+          for (int iy = 1; iy <= proc_shape.GetNbinsY(); ++iy) {
+            oy->setVal(proc_shape.GetYaxis()->GetBinCenter(iy));
+            double wy = proc_shape.GetYaxis()->GetBinWidth(iy);
+            for (int iz = 1; iz <= proc_shape.GetNbinsZ(); ++iz) {
+              oz->setVal(proc_shape.GetZaxis()->GetBinCenter(iz));
+              double wz = proc_shape.GetZaxis()->GetBinWidth(iz);
+              double v = procs_[i]->pdf()->getVal();
+              proc_shape.SetBinContent(ix, iy, iz, wx * wy * wz * v);
+            }
           }
         }
+        RooAbsPdf const* aspdf = dynamic_cast<RooAbsPdf const*>(procs_[i]->pdf());
+        if (((aspdf && !aspdf->selfNormalized()) || (!aspdf)) && proc_shape.Integral() > 0.)
+          proc_shape.Scale(1. / proc_shape.Integral());
+        for (auto sys_it : lookup[i]) {
+          if (sys_it->type() == "rateParam") continue;
+          auto pit = params_.find(sys_it->name());
+          if (pit == params_.end())
+            throw std::runtime_error(FNERROR("missing param " + sys_it->name()));
+          double x = pit->second->val();
+          if (sys_it->asymm())
+            p_rate *= logKappaForX(x * sys_it->scale(), sys_it->value_d(), sys_it->value_u());
+          else
+            p_rate *= std::pow(sys_it->value_u(), x * sys_it->scale());
+        }
+        proc_shape.Scale(p_rate);
+        if (!shape_init) { proc_shape.Copy(shape); shape.Reset(); shape_init = true; }
+        shape.Add(&proc_shape);
       }
-      RooAbsPdf const* aspdf = dynamic_cast<RooAbsPdf const*>(procs_[i]->pdf());
-      if (((aspdf && !aspdf->selfNormalized()) || (!aspdf)) && proc_shape.Integral() > 0.)
-        proc_shape.Scale(1. / proc_shape.Integral());
- 
-      for (auto sys_it : lookup[i]) {
-        if (sys_it->type() == "rateParam") continue;
-        double x = params_[sys_it->name()]->val();
-        if (sys_it->asymm())
-          p_rate *= logKappaForX(x * sys_it->scale(), sys_it->value_d(), sys_it->value_u());
-        else
-          p_rate *= std::pow(sys_it->value_u(), x * sys_it->scale());
-      }
-      proc_shape.Scale(p_rate);
-      if (!shape_init) { proc_shape.Copy(shape); shape.Reset(); shape_init = true; }
-      shape.Add(&proc_shape);
-    }
   }
   return shape;
 }
 
-}
+} // namespace ch
